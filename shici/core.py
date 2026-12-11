@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import base64
 import csv
+import io
 import json
 import lzma
 import random
@@ -73,6 +74,9 @@ CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY, v TEXT NOT NULL);
 -- 两台设备合并进度时靠它知道哪些东西是被故意删掉的，免得又从对方那里同步回来。
 -- 自己建的词表（空的也要记住）；paused 暂停学习
 CREATE TABLE IF NOT EXISTS user_lists(source TEXT PRIMARY KEY, created INTEGER NOT NULL);
+-- 收藏的例句（存句子本身：自己写的例句没有编号）
+CREATE TABLE IF NOT EXISTS fav_examples(id INTEGER PRIMARY KEY, lang TEXT NOT NULL, term TEXT NOT NULL, en TEXT NOT NULL,
+  zh TEXT NOT NULL DEFAULT '', ts INTEGER NOT NULL, UNIQUE(lang, en));
 -- 用户隐藏掉的例句（翻得不好、用法不对）：词典里的句子编号
 CREATE TABLE IF NOT EXISTS hidden_examples(lang TEXT NOT NULL, sid INTEGER NOT NULL, PRIMARY KEY(lang, sid));
 CREATE TABLE IF NOT EXISTS sync_events(
@@ -86,6 +90,7 @@ CREATE TABLE IF NOT EXISTS sync_events(
 
 DEFAULTS = {
     "new_per_day": 20,      # 每天新词数
+    "hide_kana": False,     # 日语词复习时先不显示假名读音，翻开答案再显示
     "extra_new": [0, 0],    # 今天额外多学的新词：[哪天（这一天开始的时间戳）, 多少个]
     "review_per_day": 200,  # 每天复习上限，0 = 不限
     "retention": 0.90,      # 期望记忆保持率
@@ -1020,6 +1025,49 @@ class Core:
     def api_examples_hidden(self, p: dict) -> dict:
         return {"count": self.db.execute("SELECT COUNT(*) FROM hidden_examples").fetchone()[0]}
 
+    # ------------------------------------------------------------ 收藏的例句
+    def api_fav_toggle(self, p: dict) -> dict:
+        lang, en = p.get("lang") or "en", (p.get("en") or "").strip()
+        if not en:
+            raise ApiError("没有例句")
+        if self.db.execute("DELETE FROM fav_examples WHERE lang=? AND en=?", (lang, en)).rowcount:
+            self.db.commit()
+            return {"fav": False}
+        self.db.execute("INSERT INTO fav_examples(lang, term, en, zh, ts) VALUES(?,?,?,?,?)",
+                        (lang, (p.get("term") or "").strip(), en, (p.get("zh") or "").strip(), int(self.clock())))
+        self.db.commit()
+        return {"fav": True}
+
+    def api_favs(self, p: dict) -> dict:
+        rows = self.db.execute("SELECT id, lang, term, en, zh, ts FROM fav_examples ORDER BY ts DESC, id DESC").fetchall()
+        return {"items": [dict(r) for r in rows]}
+
+    def api_fav_remove(self, p: dict) -> dict:
+        self.db.execute("DELETE FROM fav_examples WHERE id=?", (int(p["id"]),))
+        self.db.commit()
+        return self.api_favs({})
+
+    def api_fav_export(self, p: dict) -> dict:
+        """导出收藏的例句：txt（一句原文一句译文）或 csv（Excel 能直接打开）"""
+        rows = self.db.execute("SELECT lang, term, en, zh, ts FROM fav_examples ORDER BY ts, id").fetchall()
+        if not rows:
+            raise ApiError("还没有收藏的例句")
+        fmt = p.get("format") or "txt"
+        if fmt == "csv":
+            buf = io.StringIO()
+            w = csv.writer(buf)
+            w.writerow(["单词", "例句", "译文", "收藏时间"])
+            for r in rows:
+                w.writerow([r["term"], r["en"], r["zh"], datetime.fromtimestamp(r["ts"]).strftime("%Y-%m-%d")])
+            data = ("\ufeff" + buf.getvalue()).encode("utf-8")  # 带 BOM，Excel 打开不乱码
+        else:
+            lines = [f"小梦的词书 · 收藏的例句（{len(rows)} 句）", ""]
+            for i, r in enumerate(rows, 1):
+                lines += [f"{i}. {r['en']}", f"   {r['zh']}" if r["zh"] else None, f"   —— {r['term']}" if r["term"] else None, ""]
+            data = "\r\n".join(x for x in lines if x is not None).encode("utf-8-sig")
+        name = f"收藏的例句-{datetime.now():%Y%m%d}.{fmt}"
+        return {"filename": name, "data": base64.b64encode(data).decode(), "count": len(rows)}
+
     def api_examples_unhide(self, p: dict) -> dict:
         self.db.execute("DELETE FROM hidden_examples")
         self.db.commit()
@@ -1086,6 +1134,7 @@ class Core:
         except Exception as e:  # 文件损坏等
             raise ApiError(f"读不了这个文件：{e}") from e
         force = p.get("lang") or "auto"
+        rows = self._split_lines(rows, force)
         out, found, missing, existing = [], 0, 0, 0
         for r in rows:
             lang = detect_lang(r["term"]) if force == "auto" else force
@@ -1099,6 +1148,30 @@ class Core:
             existing += row["exists"]
             out.append(row)
         return {"rows": out, "total": len(out), "found": found, "missing": missing, "existing": existing}
+
+    def _split_lines(self, rows: list[dict], force: str) -> list[dict]:
+        """一行写了好几个词（“abandon abroad absence …”、“瓦、紙、本”）：词典里查不到整行、拆开后大多查得到，就拆成一个个词。
+        以前这种词表整行被当成一个“词”，300 个词只导进来十几行，每天也就只能学十几个。"""
+        out, seen = [], set()
+        for r in rows:
+            parts = [r]
+            t = r["term"]
+            if not r["definition"] and not r["reading"] and re.search(r"[\s,，、/;；|]", t):
+                lang = detect_lang(t) if force == "auto" else force
+                if not self.dict.lookup(lang, t):
+                    toks = [re.sub(r"^\d+[.、)）]?", "", x).strip(" .") for x in re.split(r"[\s,，、/;；|]+", t)]
+                    toks = [x for x in toks if x]
+                    hit = sum(1 for x in toks if self.dict.lookup(detect_lang(x) if force == "auto" else force, x))
+                    # 只用空格隔开的两三个词可能是词组（give up、take care of），至少四个才拆；用逗号、顿号等隔开的两个就拆
+                    need = 2 if re.search(r"[,，、/;；|]", t) else 4
+                    if len(toks) >= need and hit >= max(2, len(toks) * 0.6):
+                        parts = [{"term": x, "definition": "", "reading": ""} for x in toks]
+            for q in parts:
+                k = q["term"].lower()
+                if k not in seen:
+                    seen.add(k)
+                    out.append(q)
+        return out
 
     def api_import_commit(self, p: dict) -> dict:
         name = (p.get("name") or "").strip() or "导入的词表"

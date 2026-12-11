@@ -1,7 +1,7 @@
 // 启动、路由、顶部导航。
 import { api, setVoiceRate } from "./api.js";
 import { applyFonts } from "./fonts.js";
-import { $, $$, h, fail, ms, layerOpen, toast, icons, openLayer, gpuRenderer, closeTopLayer, fitTerms } from "./ui.js";
+import { $, $$, h, fail, ms, layerOpen, toast, icons, openLayer, gpuRenderer, closeTopLayer, fitTerms, loadFavs } from "./ui.js";
 import * as sfx from "./sfx.js";
 
 const routes = {
@@ -210,7 +210,18 @@ for (const t of ["dragover", "drop"]) document.addEventListener(t, (e) => { if (
 document.addEventListener("keydown", (e) => {
   if (layerOpen() || e.isComposing) return;   // 日文/中文输入法正在选字时按回车只是确认输入，不当作“确认答案”
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName);
-  if (app.keyHandler?.(e, typing)) e.preventDefault();
+  if (app.keyHandler?.(e, typing)) {
+    e.preventDefault();
+    // 用鼠标点过的按钮（比如撤回）还留着焦点：按快捷键时把焦点拿掉，不然按钮上会一直挂着一圈焦点框，空格还会再点它一次
+    const el = document.activeElement;
+    if (el && el !== document.body && /^(BUTTON|A)$/.test(el.tagName)) el.blur();
+  }
+});
+// 鼠标点完按钮就把焦点还给页面：之后按空格、数字键走快捷键，而不是再按一次那个按钮（弹窗里的按钮不动，保留键盘导航）
+document.addEventListener("click", (e) => {
+  if (!e.detail) return;  // 键盘触发的点击（detail 为 0）保留焦点
+  const b = e.target.closest?.("button, a");
+  if (b && !b.closest("#layer") && document.activeElement === b) b.blur();
 });
 
 document.addEventListener("shici-toast", (e) => toast(e.detail, 9000));
@@ -286,6 +297,7 @@ async function boot() {
     window.__shiciDesktop = !!app.info.desktop;
     if (app.info.android) document.documentElement.dataset.shell = "android";
     applySettings(app.info.settings);
+    await loadFavs();
   } catch (e) { fail(e); }
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => applySettings(app.settings));
   $("#themeBtn").addEventListener("click", toggleTheme);

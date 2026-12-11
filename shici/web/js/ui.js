@@ -32,6 +32,7 @@ export const icons = {
   upload: I('<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>'),
   moon: I('<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>'),
   sun: I('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/>'),
+  star: I('<path d="M12 4.5l2.3 4.7 5.2.8-3.8 3.6.9 5.1L12 16.3l-4.6 2.4.9-5.1-3.8-3.6 5.2-.8z"/>'),
   undo: I('<path d="M9.5 4.75L4.75 9.5l4.75 4.75"/><path d="M4.75 9.5h8.75a4.75 4.75 0 0 1 0 9.5h-3.75"/>'),  // 和关闭图标一样大、居中，整个图形在 24×24 以内（以前尾巴超出被裁掉）
 };
 export const icon = (name, attrs = {}) => h("span", { class: "ico", html: icons[name], style: { display: "inline-grid" }, ...attrs });
@@ -160,7 +161,6 @@ export function bindTips(root) {
   });
   root.addEventListener("mouseleave", () => tipEl.classList.remove("show"));
 }
-export const hideTip = () => tipEl?.classList.remove("show");
 
 // 把单词拆成逐字母升起的动画
 export function letters(text) {
@@ -208,6 +208,69 @@ export function defBlock(definition, max = 6, attrs = {}) {
   return h("div", { ...attrs, class: `defs ${attrs.class || ""}${plain ? " plain" : ""}` }, lines);
 }
 
+// 把接口返回的文件（{filename, data: base64}）交给用户：安卓存到“下载”并弹出分享，电脑版弹出“另存为”，浏览器里就是普通下载。
+// 返回安卓上存到的位置（电脑和浏览器返回 ""），存失败返回 null
+export function saveDownload(r, mime = "application/octet-stream") {
+  if (window.ShiciAndroid?.saveFile) return window.ShiciAndroid.saveFile(r.filename, r.data, mime, true) || null;
+  const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
+  const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+  const a = h("a", { href: url, download: r.filename, style: { display: "none" } });
+  document.body.append(a);
+  a.click();
+  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+  return "";
+}
+
+// 长按（手机）或右键（电脑）触发 fn：界面上不多放按钮，次要操作都放在长按里
+export function longPress(el, fn, ms_ = 480) {
+  let timer = 0, sx = 0, sy = 0, fired = false;
+  const cancel = () => clearTimeout(timer);
+  el.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    sx = e.clientX; sy = e.clientY; fired = false;
+    cancel();
+    timer = setTimeout(() => { fired = true; fn(e); }, ms_);
+  });
+  el.addEventListener("pointermove", (e) => { if (Math.hypot(e.clientX - sx, e.clientY - sy) > 9) cancel(); });
+  for (const ev of ["pointerup", "pointercancel", "pointerleave"]) el.addEventListener(ev, cancel);
+  el.addEventListener("click", (e) => { if (fired) { e.stopPropagation(); e.preventDefault(); fired = false; } }, true);
+  el.addEventListener("contextmenu", (e) => { e.preventDefault(); e.stopPropagation(); cancel(); if (!fired) fn(e); fired = false; });
+  return el;
+}
+
+// 文本框跟着内容长高（助记写多了不用在小框里滚）；最高到 40% 屏幕高，再多就在框里滚动
+export function autoGrow(t) {
+  const fit = () => { t.style.height = "auto"; t.style.height = Math.min(t.scrollHeight + 2, innerHeight * 0.4) + "px"; };
+  t.addEventListener("input", fit);
+  requestAnimationFrame(() => requestAnimationFrame(fit));
+  new ResizeObserver(() => { if (t.offsetWidth && !t.style.height) fit(); }).observe(t);
+  return t;
+}
+
+// 弹一个大文本框改一段文字（释义）；返回新文字，取消返回 null
+export function editText(title, value = "", tip = "") {
+  return new Promise((resolve) => {
+    let answer = null;
+    const box = h("textarea", { class: "field", rows: 5, style: { "min-height": "140px", resize: "vertical" } });
+    box.value = value || "";
+    openLayer("modal", (close) => {
+      setTimeout(() => box.focus(), 60);
+      return [
+        h("div", { class: "modal-head" }, h("h3", { class: "h3", style: { "font-size": "22px" }, text: title })),
+        h("div", { class: "modal-body" }, tip ? h("p", { class: "mute small", style: { "margin-bottom": "12px" }, text: tip }) : null, box),
+        h("div", { class: "modal-foot" }, h("button", { class: "btn ghost sm", type: "button", onclick: close }, "取消"),
+          h("button", { class: "btn sm", type: "button", onclick: () => { answer = box.value.trim(); close(); } }, "保存")),
+      ];
+    }, { width: "520px", onClose: () => resolve(answer) });
+  });
+}
+
+// 收藏过的例句（原文），启动时读一次
+export const favSet = new Set();
+export async function loadFavs() {
+  try { const { api } = await import("./api.js"); const r = await api("favs"); favSet.clear(); r.items.forEach((x) => favSet.add(x.en)); } catch { /* 没有也行 */ }
+}
+
 export function exampleEl(ex, term, lang = "en") {
   const p = h("p", { lang: lang === "ja" ? "ja" : null });
   const hit = (start, len) => { p.append(ex.en.slice(0, start), h("mark", { text: ex.en.slice(start, start + len) }), ex.en.slice(start + len)); };
@@ -223,6 +286,19 @@ export function exampleEl(ex, term, lang = "en") {
     while ((m = re.exec(ex.en))) { p.append(ex.en.slice(last, m.index), h("mark", { text: m[1] })); last = m.index + m[1].length; }
     p.append(ex.en.slice(last));
   }
+  // 收藏例句：长按译文（电脑上右键）收藏 / 取消；收藏过的在句末显示一颗小星星（只是标记，不是按钮）
+  const fav = h("span", { class: "ex-fav" + (favSet.has(ex.en) ? " on" : ""), "aria-hidden": "true", html: icons.star });
+  const toggleFav = async () => {
+    try {
+      const { api } = await import("./api.js");
+      const r = await api("fav_toggle", { lang, term, en: ex.en, zh: ex.zh || "" });
+      r.fav ? favSet.add(ex.en) : favSet.delete(ex.en);
+      fav.classList.toggle("on", r.fav);
+      const { play } = await import("./sfx.js");
+      play("tap");
+      toast(r.fav ? "已收藏这条例句，在设置 → 词典里可以查看和导出" : "已取消收藏", 2600);
+    } catch (err) { fail(err); }
+  };
   // 例句朗读：点小喇叭读整句（第一次要联网取，之后存在本机）
   const say = h("button", { class: "ex-say", type: "button", title: "朗读例句", "aria-label": "朗读例句", html: icons.speaker });
   say.addEventListener("click", async (e) => {
@@ -232,7 +308,7 @@ export function exampleEl(ex, term, lang = "en") {
     const waited = await speak(ex.en, lang, "sentence");
     setTimeout(() => say.classList.remove("playing"), waited ? 0 : ms(1400));
   });
-  p.append(" ", say);
+  p.append(" ", say, fav);
   bindPeek(p, ex.en, lang);
   // 机器翻译的译文后面标一个小小的「机翻」；点它可以把翻得不好、用法不对的例句隐藏掉（设置里能恢复）
   const box = h("div", { class: "ex" });
@@ -259,7 +335,8 @@ export function exampleEl(ex, term, lang = "en") {
       tag.replaceWith(ask);
     });
   }
-  const tr = ex.zh ? h("p", { lang: /[\u3040-\u30ff]/.test(ex.zh) ? "ja" : null }, ex.zh, tag) : null;
+  const tr = ex.zh ? h("p", { class: "ex-tr", lang: /[\u3040-\u30ff]/.test(ex.zh) ? "ja" : null }, ex.zh, tag) : null;
+  if (tr) longPress(tr, toggleFav);
   box.append(p);
   if (tr) box.append(tr);
   return box;

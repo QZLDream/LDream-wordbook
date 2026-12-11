@@ -364,3 +364,4 @@ input[type="range"] { flex: 1; width: auto; min-width: 0; }
 /* 完成页多了「再学一组新词」时：它单独占一整行 */
 .done .home-cta:has(.more-new) { flex-wrap: wrap; }
 .done .home-cta .more-new { order: -1; flex: 1 1 100%; }
+.pick-t { padding: .06em 0 .2em; margin: -.06em 0 -.2em; }  /* 同上：词表名里有 p、g、y 时下伸部分不被切 */

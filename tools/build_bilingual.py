@@ -175,6 +175,38 @@ def build_en_sentences(src: Path, db: sqlite3.Connection) -> None:
 
 
 # ---------------------------------------------------------------- 日语：中文释义
+GRAMMAR_ONLY = re.compile(r"^[名代副形動动連连体體接続续感助自他サ五上下一二段カ変变·・/、\s?？]+$")
+POS_HEAD = re.compile(r"^((?:[a-z]{1,5}[.\-]?[a-z]*\.?)(?:\s*[/&]\s*[a-z]{1,5}\.)*)\s*")
+
+
+_STOPC = set("的了是在使地得着一不人有为把被之其与和或及等者所以于对个这那他她它们中上下大小性化")
+
+
+def cjk_set(s: str) -> set:
+    return {c for c in s if "一" <= c <= "鿿" and c not in _STOPC}
+
+
+def meaningful(zh: str) -> str:
+    """去掉没有实际意思的释义行：只有语法标签（他五、名·自サ、adj. 动）、只是指向别的写法（探す的另一种写法、得る的古典日语写法）"""
+    keep = []
+    for line in (zh or "").split("\n"):
+        body = POS_HEAD.sub("", line.strip(), count=1).strip()
+        stripped = re.sub(r"^[?？]?[名代副形動动自他サ五上下一段カ変变·・]+\s+(?=[一-鿿])", "", body)  # 「?自サ 从事」→「从事」
+        if stripped != body:
+            line, body = line.replace(body, stripped), stripped
+        if not re.search(r"[一-鿿]", body) or GRAMMAR_ONLY.fullmatch(body) or re.fullmatch(r"[动動]", body):
+            continue
+        if re.search(r"(另一种写法|古典日语写法|的写法|异体|旧字体)$", body):
+            continue
+        parts = [x for x in re.split(r"；", body) if x.strip() and not GRAMMAR_ONLY.fullmatch(x.strip())]  # 「名·自他サ；平均」
+        if len(parts) != len(body.split("；")):
+            line = line.replace(body, "；".join(parts))
+        for x, y in (("着名", "著名"), ("显着", "显著"), ("着作", "著作"), ("着者", "著者")):  # 繁转简把「著」误转成「着」
+            line = line.replace(x, y)
+        keep.append(line.strip())
+    return "\n".join(keep)
+
+
 def build_ja_zh(src: Path, db: sqlite3.Connection, ecdict_db: sqlite3.Connection, t2s, only: set | None = None) -> None:
     cache = src / "wikt" / "parsed.pkl"
     if cache.exists():
@@ -211,13 +243,39 @@ def build_ja_zh(src: Path, db: sqlite3.Connection, ecdict_db: sqlite3.Connection
         terms = gloss_terms(t.split("\n")[0])
         return terms[0] if terms else ""
 
+    def ec_all(en_gloss: str) -> list[str]:
+        out = []
+        for line in en_gloss.split("\n")[:3]:
+            body = re.sub(r"^[a-z\-/.&\s]{1,12}\.\s", "", line)
+            for g in re.split(r"[;,]", body):
+                g = re.sub(r"\([^)]*\)", "", g).strip().lower()
+                g = re.sub(r"^(to|a|an|the) ", "", g)
+                t = ec.get(g)
+                if t:
+                    for tl in t.split("\n")[:3]:
+                        out += gloss_terms(tl)
+        return out
+
     add_col(db, "entries", "translation_zh", "TEXT")
     add_col(db, "entries", "zh_src", "TEXT")
     stat = Counter()
-    for word, reading, en in db.execute("SELECT word, phonetic, translation FROM entries").fetchall():
+    for word, reading, en, old_src in db.execute("SELECT word, phonetic, translation, zh_src FROM entries").fetchall():
         if only is not None and word not in only:
             continue
-        zh, srcname = wikt_ja_zh.definition(word, reading, by_word, alias, strict=only is not None), "wikt"
+        if old_src == "manual":  # 人工改过的不动
+            continue
+        # 1.2.2：一律只用读音对得上的维基词条（瓦 かわら 以前拿到了 瓦＝グラム「克」的释义、島 拿到了 縞「条纹」）；
+        # 只剩「他五」「名·自サ」这种语法标签、或者「××的另一种写法」的，当作没有释义
+        zh, srcname = meaningful(wikt_ja_zh.definition(word, reading, by_word, alias, strict=True)), "wikt"
+        if not zh:
+            # 没标读音的维基词条：和英文释义（查英汉词典）、维基翻译表、词本身的汉字对得上才用
+            loose = meaningful(wikt_ja_zh.definition(word, reading, by_word, alias))
+            if loose:
+                ref = set(t2s(word))
+                for t in ec_all(en or "") + [w for w, _ in pivot.get(word, Counter()).most_common(8)]:
+                    ref |= set(t)
+                if cjk_set(loose) & cjk_set("".join(ref)):
+                    zh = loose
         if not zh:
             top = [w for w, n in pivot.get(word, Counter()).most_common(4)]
             if top:
@@ -244,6 +302,11 @@ def build_ja_zh(src: Path, db: sqlite3.Connection, ecdict_db: sqlite3.Connection
             stat[srcname] += 1
         else:
             stat["none"] += 1
+            # 原来留着的中文释义没有实际意思（只有「他五」这种标签）：清掉，界面上改显示英文释义
+            old = db.execute("SELECT translation_zh FROM entries WHERE word=? AND phonetic=?", (word, reading)).fetchone()
+            if old and old[0] and not meaningful(old[0]):
+                db.execute("UPDATE entries SET translation_zh=NULL, zh_src=NULL WHERE word=? AND phonetic=?", (word, reading))
+                stat["cleared"] += 1
     print("  日语中文释义:", dict(stat))
 
 

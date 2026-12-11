@@ -68,6 +68,8 @@ def _rows_from_text(text: str) -> list[list[str]]:
         parts = re.split(r"\t|\s{2,}", ln.strip(), maxsplit=1)
         if len(parts) == 1:
             m = re.match(r"^([A-Za-z][A-Za-z\-' .]*?)\s*[,，;；|]\s*(.*[^\x00-\x7f].*)$", ln.strip())
+            # “abandon v. 放弃”“give up 放弃”：英文后面隔一个空格直接跟词性或中文
+            m = m or re.match(r"^([A-Za-z][A-Za-z\-' ]*?)\s+((?:[a-z]{1,5}\.\s*)*[^\x00-\x7f].*)$", ln.strip())
             if m:
                 parts = [m.group(1), m.group(2)]
         out.append([c.strip() for c in parts])

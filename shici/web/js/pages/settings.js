@@ -1,6 +1,6 @@
 // 设置：学习量、发音、外观、音效、数据（含进度密钥）。
 import { api, speak } from "../api.js";
-import { h, fill, icons, toast, fail, ask, openLayer, gpuRenderer } from "../ui.js";
+import { h, fill, icons, toast, fail, ask, openLayer, gpuRenderer, favSet, saveDownload } from "../ui.js";
 import { app, applySettings, refreshNav, isDarkMode } from "../app.js";
 import * as sfx from "../sfx.js";
 import { family } from "../fonts.js";
@@ -53,6 +53,16 @@ export async function mount(root) {
   const group = (i, label, ...rows) => h("div", { class: "set-group rise", style: { "--i": i } }, h("span", { class: "label", text: label }), rows);
   const act = (label, fn, cls = "ghost") => h("button", { class: `btn sm ${cls}`, onclick: fn }, label);
   // 复习时点「机翻」隐藏掉的例句：显示条数，可以全部恢复
+  // 收藏的例句：查看、导出
+  const favRow = () => {
+    const desc = h("span", {});
+    const view = act("查看", () => favModal(paint));
+    const exp = act("导出", () => exportFavs());
+    const paint = (n) => { desc.textContent = `复习时长按例句的译文（电脑上右键）就能收藏，再按一次取消。可以导出成 txt 或 Excel 能打开的 csv。${n ? `现在收藏了 ${n} 条。` : "还没有收藏的例句。"}`; view.disabled = exp.disabled = !n; };
+    paint(0);
+    api("favs").then((r) => paint(r.items.length)).catch(() => {});
+    return row("收藏的例句", desc, [view, exp]);
+  };
   const hiddenRow = () => {
     const btn = act("全部恢复", async () => {
       try { await api("examples_unhide"); toast("隐藏的例句都恢复了"); paint(0); } catch (e) { fail(e); }
@@ -218,6 +228,8 @@ export async function mount(root) {
         flag("show_roots", "词根记忆")),
       row("近义词、反义词", "英语单词显示常用的近义词和反义词（来自维基词典和 WordNet），显示位置同上。", flag("show_related", "近义词、反义词")),
       row("专业领域释义", "显示「[计] 专有权」「[医] …」这类计算机、医学、经济等专业用法。默认不显示。", flag("show_domain", "专业领域释义")),
+      row("日语先隐藏假名", "复习日语单词时，先只显示汉字、不显示假名读音，翻开答案后再显示，可以顺便练读音。", flag("hide_kana", "日语先隐藏假名")),
+      favRow(),
       hiddenRow()),
     group(3, "LOOK · 外观",
       row("主题", "简约白是柔和的白底、圆角卡片和无衬线字体；朱橙是纸白配朱红线条和斜切色块。两种都可以配暗色模式。", seg("palette", [["vermilion", "朱橙"], ["silver", "简约白"]])),
@@ -307,21 +319,57 @@ async function exportKey() {
   ], { width: "640px" });
 }
 
+// 收藏的例句：列表，可以朗读、取消收藏
+function favModal(onChange) {
+  openLayer("modal", (close) => {
+    const list = h("div", { class: "fav-list" });
+    const paint = (items) => {
+      onChange?.(items.length);
+      fill(list, items.length ? items.map((x) => h("div", { class: "fav-item" },
+        h("div", { class: "fav-txt" }, h("p", { class: "src", lang: x.lang, text: x.en }), x.zh ? h("p", { class: "mute", text: x.zh }) : null,
+          x.term ? h("span", { class: "label", text: x.term }) : null),
+        h("div", { class: "fav-ops" },
+          h("button", { class: "icon-btn", title: "朗读", "aria-label": "朗读", html: icons.speaker, onclick: () => speak(x.en, x.lang, "sentence") }),
+          h("button", { class: "icon-btn", title: "取消收藏", "aria-label": "取消收藏", html: icons.close, onclick: async () => {
+            try { const r = await api("fav_remove", { id: x.id }); favSet.delete(x.en); paint(r.items); } catch (e) { fail(e); }
+          } }))))
+        : h("p", { class: "mute", style: { padding: "30px 0", "text-align": "center" }, text: "还没有收藏的例句。" }));
+    };
+    api("favs").then((r) => paint(r.items)).catch(fail);
+    return [
+      h("div", { class: "modal-head" }, h("div", {}, h("span", { class: "label", text: "FAVORITES · 收藏" }), h("h3", { class: "h2", style: { "margin-top": "10px" }, text: "收藏的例句" })),
+        h("button", { class: "icon-btn", "aria-label": "关闭", html: icons.close, onclick: close })),
+      h("div", { class: "modal-body" }, list),
+      h("div", { class: "modal-foot" }, h("button", { class: "btn ghost sm", onclick: close }, "关闭"), h("button", { class: "btn sm", onclick: () => exportFavs() }, "导出")),
+    ];
+  }, { width: "680px" });
+}
+
+async function exportFavs() {
+  const k = await new Promise((resolve) => {
+    let ans = null;
+    openLayer("modal", (close) => [
+      h("div", { class: "modal-head" }, h("h3", { class: "h3", style: { "font-size": "22px" }, text: "导出成哪种文件？" })),
+      h("div", { class: "modal-body choose" },
+        h("button", { class: "choice", type: "button", onclick: () => { ans = "txt"; close(); } }, h("b", { text: "文本（.txt）" }), h("span", { text: "一句原文、一句译文，适合打印或者导进别的软件背" })),
+        h("button", { class: "choice", type: "button", onclick: () => { ans = "csv"; close(); } }, h("b", { text: "表格（.csv）" }), h("span", { text: "单词、例句、译文、收藏时间各一列，Excel / WPS 能直接打开" }))),
+    ], { width: "460px", onClose: () => resolve(ans) });
+  });
+  if (!k) return;
+  let r;
+  try { r = await api("fav_export", { format: k }); } catch (e) { return fail(e); }
+  const where = saveDownload(r, k === "csv" ? "text/csv" : "text/plain");
+  if (where !== "") return toast(where ? `已导出 ${r.count} 条例句，存到${where}` : "导出失败", 6000);
+  toast(app.info.desktop ? `已导出 ${r.count} 条例句，选一个地方保存就行` : `已下载：${r.filename}`, 4500);
+}
+
 // 导出进度文件：生成后交给浏览器下载。桌面版会弹出“另存为”窗口（见 desktop.py），浏览器里就是普通下载。
 async function exportFile() {
   let r;
   try { r = await api("progress_export", { as_file: true }); } catch (e) { return fail(e); }
-  if (window.ShiciAndroid?.saveFile) {
-    // 安卓：存到“下载/小梦的词书”，再弹出分享（微信、QQ、网盘…），方便直接发到电脑上
-    const where = window.ShiciAndroid.saveFile(r.filename, r.data, "application/octet-stream", true);
-    return toast(where ? `进度文件已存到${where}` : "保存失败，可以改用进度密钥", 6000);
-  }
-  const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
-  const url = URL.createObjectURL(new Blob([bytes], { type: "application/octet-stream" }));
-  const a = h("a", { href: url, download: r.filename, style: { display: "none" } });
-  document.body.append(a);
-  a.click();
-  setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+  // 安卓：存到“下载/小梦的词书”，再弹出分享（微信、QQ、网盘…），方便直接发到电脑上
+  const where = saveDownload(r);
+  if (where !== "") return toast(where ? `进度文件已存到${where}` : "保存失败，可以改用进度密钥", 6000);
   const size = r.bytes < 1048576 ? Math.max(1, Math.round(r.bytes / 1024)) + " KB" : (r.bytes / 1048576).toFixed(1) + " MB";
   toast(app.info.desktop ? `进度文件已生成（${r.words} 个词，${size}），选一个地方保存就行` : `进度文件已下载：${r.filename}（${size}）`, 5000);
 }

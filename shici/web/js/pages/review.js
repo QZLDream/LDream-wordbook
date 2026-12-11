@@ -1,6 +1,6 @@
 // 复习：看词回忆 → 显示答案 → 忘记 / 模糊 / 认识。也负责拼写模式和自由拼写练习。
 import { api, speak } from "../api.js";
-import { h, $, fill, icons, letters, fitTerm, defBlock, exampleEl, wordExtras, toast, fail, ms, wait, EASE, reduced, countUp } from "../ui.js";
+import { h, $, fill, icons, letters, fitTerm, defBlock, exampleEl, wordExtras, toast, fail, ms, wait, EASE, reduced, countUp, autoGrow, editText, longPress } from "../ui.js";
 import { app, refreshNav } from "../app.js";
 import * as sfx from "../sfx.js";
 
@@ -105,13 +105,31 @@ export async function mount(root, query) {
     const word = h("div", { class: "rv-word" },
       h("span", { class: "label rv-tag", text: tagText(card) }),
       h("h1", { class: "term" + (isLong(card) ? " long" : ""), lang: card.lang }, letters(card.term)),
-      h("div", { class: "reading" }, readingText(card),
+      // 设置里开了「日语先隐藏假名」：翻开答案前不显示读音
+      h("div", { class: "reading" + (card.lang === "ja" && app.settings.hide_kana && card.reading && card.reading !== card.term ? " kana-hide" : "") },
+        h("span", { class: "rd", text: readingText(card) }),
         h("button", { class: "icon-btn", title: "朗读 (R)", "aria-label": "朗读", html: icons.speaker, onclick: (e) => { e.stopPropagation(); speakCard(); } })));
     const examples = app.settings.show_examples ? card.examples.slice(0, 2) : [];
     const extras = wordExtras(card, true);  // 词根、近反义词（设置里打开才有）
     const note = h("textarea", { class: "note-box", placeholder: "写一句帮自己记住它的话…", rows: 2 });
     note.value = card.note || "";
     note.addEventListener("change", () => api("item_update", { id: card.id, note: note.value }).then(() => { card.note = note.value; toast("助记已保存"); }).catch(fail));
+    autoGrow(note);
+    // 释义不对可以直接改（只改自己这里的这个词）
+    // 长按释义（电脑上右键）就能改，不另放按钮
+    const defHost = h("div", { class: "def-host", title: "长按（右键）可以改释义" }, defBlock(card.definition, 6, { class: "scroll" }));
+    longPress(defHost, async () => {
+        const v = await editText(`「${card.term}」的释义`, card.definition, "一行一个词性或意思，比如「n. 瓦；屋瓦」。只改你自己这里的这个词。");
+        if (v == null || v === card.definition) return;
+        try {
+          await api("item_update", { id: card.id, definition: v });
+          card.definition = v;
+          card.auto_def = false;
+          fill(defHost, defBlock(v, 6, { class: "scroll" }));
+          stage.querySelector(".auto-def")?.remove();
+          toast("释义已改好");
+        } catch (er) { fail(er); }
+    });
     const iv = card.intervals;
     const stage = h("div", { class: "rv-stage" },
       h("div", { class: "rv-main", "data-sfx": "none", onclick: () => reveal() },
@@ -119,8 +137,8 @@ export async function mount(root, query) {
         h("div", { class: "rv-hint" },
           h("span", { class: "label", text: "在心里回忆发音和释义" }),
           h("button", { class: "btn ghost" }, "显示答案", h("kbd", { text: "SPACE" }))),
-        h("div", { class: "rv-answer" }, h("div", { class: "rule red" }), defBlock(card.definition, 6, { class: "scroll" }),
-          card.auto_def ? h("p", { class: "auto-def", text: "这条中文释义是程序自动匹配的，仅供参考；可在设置里切换成英日释义。" }) : null)),
+        h("div", { class: "rv-answer" }, h("div", { class: "rule red" }), defHost,
+          card.auto_def ? h("p", { class: "auto-def", text: "这条中文释义是程序自动匹配的，仅供参考：长按释义可以改成自己的，也可以在设置里换成英日释义。" }) : null)),
       h("div", { class: "rv-side" },
         h("div", { class: "slab" }, h("div", { class: "inner" },
           h("div", {}, h("span", { class: "label", text: "EXAMPLES · 例句" }),
@@ -437,8 +455,9 @@ export async function mount(root, query) {
     if (e.ctrlKey || e.metaKey || e.altKey) return false;
     if (k === "r") { speakCard(); return true; }
     if (k === "t" && S.revealed) { S.stage?.querySelector(".ex-say")?.click(); return true; }  // 读第一条例句
-    if (!S.revealed) { if (k === " " || k === "enter") { reveal(); return true; } return false; }
-    if ("1234".includes(k)) { rate(+k); return true; }
+    // 没翻开答案时，空格、回车、1、2、3 都是“显示答案”（按钮上的提示仍然只写空格）
+    if (!S.revealed) { if (k === " " || k === "enter" || k === "1" || k === "2" || k === "3") { reveal(); return true; } return false; }
+    if (k.length === 1 && "1234".includes(k)) { rate(+k); return true; }
     if (k === "e") { S.stage?._note?.focus(); return true; }
     return k === " ";
   };

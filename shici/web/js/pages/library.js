@@ -1,6 +1,6 @@
 // 词库：词书、我的词表、单词列表、单词详情、添加单词、导入词表。
 import { api, speak } from "../api.js";
-import { h, $, fill, icons, defBlock, exampleEl, toast, fail, openLayer, ask, fmtDue, pct, STATUS, debounce, bindTips, wordExtras } from "../ui.js";
+import { h, $, fill, icons, defBlock, exampleEl, toast, fail, openLayer, ask, fmtDue, pct, STATUS, debounce, bindTips, wordExtras, autoGrow, saveDownload } from "../ui.js";
 import { app, refreshNav } from "../app.js";
 import { curveChart } from "../charts.js";
 
@@ -419,8 +419,11 @@ export async function itemDrawer(id, onChange) {
     const c = it.card, now = Date.now() / 1000;
     const def = h("textarea", { class: "field", rows: 3, placeholder: "留空则使用内置词典的释义" });
     def.value = it.custom_definition ? it.definition : "";
+    // 没改过释义时，把现在用的词典释义放进框里当提示：一眼看出可以在这里改
+    if (!it.custom_definition && it.definition) def.placeholder = `现在用的是内置释义：${it.definition.split("\n").join("；")}\n觉得不对，可以在这里写自己的释义`;
     const note = h("textarea", { class: "field", rows: 2, placeholder: "写一句帮自己记住它的话…" });
     note.value = it.note;
+    autoGrow(def); autoGrow(note);
     const exEn = h("input", { class: "field", placeholder: "例句（原文）" }), exZh = h("input", { class: "field", placeholder: "译文（可不填）", style: { "margin-top": "8px" } });
     const kv = (k, v) => h("div", {}, h("span", { class: "label", text: k }), h("span", { class: "num", text: v }));
     fill(body, 
@@ -652,12 +655,7 @@ async function makeDictation(p) {
   }
   if (app.info.pdf) {
     const r = await api("dictation_pdf", p);
-    const bytes = Uint8Array.from(atob(r.data), (c) => c.charCodeAt(0));
-    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-    const a = h("a", { href: url, download: r.filename, style: { display: "none" } });
-    document.body.append(a);
-    a.click();
-    setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 60000);
+    saveDownload(r, "application/pdf");
     return toast(`听写纸已生成（${r.count} 题），选一个地方保存就行`, 4500);
   }
   // 浏览器里：新开一页直接打印

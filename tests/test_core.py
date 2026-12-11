@@ -788,3 +788,16 @@ def test_extra_new_and_quick_check(core):
     assert core.call("next")["counts"]["new"] == 3   # 快速过词标的“认识”不占今天的新词数
     q2 = core.call("quick_list", {"source": "book:cet4", "n": 10, "skip": [w1["id"]]})
     assert all(w["id"] not in (w0["id"], w1["id"]) for w in q2["words"])
+
+
+def test_import_split_and_favs(core):
+    import base64 as b64
+    data = b64.b64encode("abandon ability absence absolute\nabsorb, abstract, academic\ngive up\n".encode()).decode()
+    r = core.call("import_preview", {"filename": "a.txt", "data": data})
+    terms = [x["term"] for x in r["rows"]]
+    assert "abandon" in terms and "academic" in terms and "give up" in terms and len(terms) == 8
+    f = core.call("fav_toggle", {"lang": "en", "term": "apple", "en": "I like apples.", "zh": "我喜欢苹果。"})
+    assert f["fav"] and len(core.call("favs")["items"]) == 1
+    e = core.call("fav_export", {"format": "csv"})
+    assert e["filename"].endswith(".csv") and e["count"] == 1
+    assert not core.call("fav_toggle", {"lang": "en", "en": "I like apples."})["fav"]

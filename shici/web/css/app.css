@@ -110,13 +110,6 @@ svg { display: block; }
   align-items: center; padding: 0 var(--pad); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--paper) 95%, transparent);
   transition: background-color .5s var(--ease); }
 .brand { display: flex; align-items: center; gap: 14px; }
-/* 标志只取头像里的墨迹（透明底），用遮罩上色，所以亮色、暗色、银白配色下都跟着文字颜色走 */
-.brand-mark { font: 900 19px/1 var(--serif); letter-spacing: .06em; }
-/* 左上角的 L.Dream 标志：用遮罩上色，亮色主题是墨色、暗色主题自动变白；在导航栏里上下居中 */
-.brand-logo { display: block; width: 76px; height: 33px; flex: none; background: var(--ink); align-self: center;
-  -webkit-mask: url("../img/logo.png") center / contain no-repeat; mask: url("../img/logo.png") center / contain no-repeat;
-  transition: transform .6s var(--ease), background-color .5s var(--ease); transform-origin: 40% 60%; }
-.brand:hover .brand-logo { transform: rotate(-4deg) scale(1.05); }
 /* 左上角的小猫（和程序图标同一个图案，代替原来的“小梦的词书”几个字），同样用遮罩上色，跟着文字颜色走；鼠标放上去歪一下头 */
 .brand-cat { display: block; position: relative; top: -3.5px; width: 44px; height: 17px; flex: none; margin: 0 -2px 0 -14px; background: var(--ink);
   -webkit-mask: url("../img/cat.png") center / contain no-repeat; mask: url("../img/cat.png") center / contain no-repeat;
@@ -210,7 +203,6 @@ input[type="range"]:hover::-webkit-slider-thumb { transform: scale(1.2); border-
 .field { width: 100%; padding: 11px 14px; background: var(--card); border: 1px solid var(--line-2); border-radius: 3px; transition: border-color .3s, box-shadow .3s; }
 .field:focus { outline: 0; border-color: var(--ink); box-shadow: 0 0 0 3px var(--line); }
 textarea.field { resize: vertical; min-height: 76px; line-height: 1.6; }
-.field.numfield { width: 84px; text-align: center; font-family: var(--mono); padding: 8px; }
 .panel { background: var(--card); border: 1px solid var(--line); border-radius: 5px; box-shadow: var(--shadow); }
 .chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; font-size: 12.5px; color: var(--mute); border: 1px solid var(--line-2); border-radius: 20px; transition: all .3s var(--ease); white-space: nowrap; }
 .chip:hover { color: var(--ink); border-color: var(--ink); }
@@ -556,7 +548,6 @@ textarea.field { resize: vertical; min-height: 76px; line-height: 1.6; }
 /* ================= 简约白：圆角、柔和阴影、无衬线，大面积留白 ================= */
 [data-palette="silver"] body { background-image: var(--bg); background-size: auto; }
 [data-palette="silver"] .nav { background: color-mix(in srgb, var(--card) 94%, transparent); }
-[data-palette="silver"] .brand-mark { font-weight: 700; letter-spacing: .02em; }
 [data-palette="silver"] .tab-ink { border-radius: 2px; }
 [data-palette="silver"] .label { font-family: var(--sans); font-size: 11.5px; font-weight: 600; letter-spacing: .07em; }
 [data-palette="silver"] .num, [data-palette="silver"] .nav-meta, [data-palette="silver"] .tabs a b, [data-palette="silver"] .brand-sub { font-family: var(--sans); font-feature-settings: "tnum"; }
@@ -877,3 +868,36 @@ button.mt-tag:hover { color: var(--ink-2, var(--ink)); background: color-mix(in 
 .lib-side .acts .btn:nth-child(-n+2) { grid-column: span 3; }
 .lib-side .acts .acts-more { display: none; }
 .qk-ans .rule { width: 72px; }
+/* 单词行的单词要截断成省略号（overflow: hidden），衬线字体的 p、g、y 下伸部分会超出行框被切掉：上下多留出位置，再用负外边距抵掉，行高不变 */
+.word-row .w { padding: .08em 0 .22em; margin: -.08em 0 -.22em; }
+.book .t span { padding: .06em 0 .2em; margin: -.06em 0 -.2em; }  /* 词表名（自己起的英文名）里的 p、g、y 也不被切 */
+
+/* ---------- 1.2.2 ---------- */
+/* 完成页、自由拼写选范围页：内容比屏幕高时可以上下滑（以前手机上滑不动） */
+.rv-stage:has(> .done) { overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.done.pk { height: auto; min-height: 100%; padding-top: 24px; padding-bottom: 32px; }
+
+/* 日语先隐藏假名：翻开答案前读音留空位，不跳动 */
+.rv-stage:not(.revealed) .reading.kana-hide .rd { visibility: hidden; }
+
+/* 收藏过的例句：句末一颗小星星，只是标记 */
+.ex-fav { display: none; width: 18px; height: 18px; vertical-align: -3px; margin-left: 2px; color: var(--panel-accent, var(--accent)); }
+.ex-fav.on { display: inline-grid; place-items: center; }
+.ex-fav svg { width: 14px; height: 14px; }
+.ex-fav svg path { fill: currentColor; }
+.ex-tr { -webkit-touch-callout: none; }
+.def-host { -webkit-touch-callout: none; }
+
+/* 收藏的例句列表 */
+.fav-list { display: grid; gap: 2px; max-height: min(60vh, 560px); overflow-y: auto; margin: 0 -6px; padding: 0 6px; }
+.fav-item { display: flex; gap: 14px; align-items: flex-start; padding: 14px 0; border-bottom: 1px solid var(--line); }
+.fav-txt { flex: 1; min-width: 0; }
+.fav-txt .src { font: 400 16px/1.5 var(--serif); margin: 0 0 4px; }
+.fav-txt .mute { margin: 0 0 6px; font-size: 13.5px; }
+.fav-ops { display: flex; gap: 2px; }
+
+/* 简约白：这次加的卡片、选项、按钮都用圆角，和主题其他地方一致 */
+[data-palette="silver"] .pk-scope, [data-palette="silver"] .choice { border-radius: 14px; }
+[data-palette="silver"] .pk-src { border-radius: 12px; }
+[data-palette="silver"] .qk-b { border-radius: 16px; }
+[data-palette="silver"] .pk-scope.on { box-shadow: inset 0 0 0 1px var(--accent), var(--shadow); }
